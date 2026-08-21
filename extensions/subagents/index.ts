@@ -501,8 +501,9 @@ export default function (pi: ExtensionAPI) {
     // Defer a copy: the live snapshot keeps mutating if the subagent is
     // restarted before the deferred result flushes.
     resultDelivery.defer({ ...snap, meta: { ...snap.meta } });
-    // Settled while the model sits idle: it has nothing else in flight, so
-    // this is the result it is waiting on — wake it.
+    // A result that arrives while the parent is idle is the result it is
+    // waiting for, so wake it immediately. Results arriving during a turn are
+    // flushed by agent_settled below.
     if (sessionContext?.isIdle()) flushResults(true);
   };
 
@@ -530,9 +531,10 @@ export default function (pi: ExtensionAPI) {
     managerPromise?.then(updateStatus).catch(() => undefined);
   });
 
-  // These settled while the model was working on something else, so they go
-  // into context without forcing a turn per stale subagent.
-  pi.on("agent_settled", () => flushResults(false));
+  // A child can settle in the narrow window between the parent's final idle
+  // check and agent_settled. Wake once the parent is settled so the result
+  // cannot remain deferred until the next user message.
+  pi.on("agent_settled", () => flushResults(true));
 
   pi.on("session_shutdown", async () => {
     if (navigationLayerRegistered) {
